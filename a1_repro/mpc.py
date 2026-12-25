@@ -46,6 +46,7 @@ class _Workspace:
         self.h2 = _H2[row // w, col // w]
         self.diagonal = np.flatnonzero(row == col)
         self.solver = None
+        self.retries = 0
 
     def solve(self, accel, pose_accel, rate_err, pose_err):
         # For a force matrix U (time x active XYZs), the perturbations in
@@ -67,15 +68,32 @@ class _Workspace:
             hi = np.tile([(1 + _MU) * _FMAX] * 4 + [_FMAX], blocks)
             p = sparse.csc_matrix((px, self.indices), shape=(q.size, q.size))
             self.solver = osqp.OSQP()
+            self.bounds = (a, lo, hi)
             self.solver.setup(P=p, q=q, A=a, l=lo, u=hi, verbose=False,
                               adaptive_rho_interval=25, eps_abs=1e-5, eps_rel=1e-5,
                               warm_starting=True, polishing=False)
         else:
             self.solver.update(Px=px, q=q)
         result = self.solver.solve(raise_error=False)
+        if result.info.status_val in (2, 7):
+            # A contact switch can make the old scaled factorization inaccurate.
+            # Rebuild from the current QP with fresh scaling and a cold start.
+            self.retries += 1
+            self.solver = osqp.OSQP()
+            p = sparse.csc_matrix((px, self.indices), shape=(q.size, q.size))
+            self.solver.setup(P=p, q=q, A=self.bounds[0], l=self.bounds[1],
+                              u=self.bounds[2], verbose=False, eps_abs=1e-4,
+                              eps_rel=1e-4, max_iter=16000, adaptive_rho_interval=25,
+                              polishing=True)
+            result = self.solver.solve(raise_error=False)
+            self.solver.update_settings(eps_abs=1e-5, eps_rel=1e-5, max_iter=4000,
+                                        polishing=False)
         if result.info.status_val != 1 or not np.isfinite(result.x).all():
             raise RuntimeError(f"A1 stance QP failed: {result.info.status}")
         forces = result.x[:self.width].reshape(-1, 3)
+        if (np.max(np.abs(forces[:, :2]) - _MU*forces[:, 2:3]) > .15
+                or np.min(forces[:, 2]) < _FMIN-.15 or np.max(forces[:, 2]) > _FMAX+.15):
+            raise RuntimeError("Contact force outside admissible tolerance")
         # Remove residual bound violations within the solver's tolerance.
         forces[:, 2] = np.clip(forces[:, 2], _FMIN, _FMAX)
         limit = _MU * forces[:, 2:3]
@@ -93,6 +111,10 @@ class ConvexMPC:
     def __init__(self, legacy_terminal=False):
         self.legacy_terminal = legacy_terminal
         self._workspaces = {}
+
+    @property
+    def retries(self):
+        return sum(w.retries for w in self._workspaces.values())
 
     def solve(self, rpy, omega, velocity, height, feet, contacts, speed) -> np.ndarray:
         """Return the first set of four XYZ forces, with positive vertical support.

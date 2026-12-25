@@ -31,7 +31,7 @@ def trials(model=None, norm=None, speed=3.6, episodes=5, seed=10041, video=None)
                 if fell or timeout:
                     results.append(dict(seed=seed+i, length=steps, seconds=steps*DT,
                                         score=total, fell=fell, vx=vx_sum/steps,
-                                        speed_mae=err/steps))
+                                        speed_mae=err/steps, qp_retries=info['qp_retries']))
                     break
     finally:
         env.close()

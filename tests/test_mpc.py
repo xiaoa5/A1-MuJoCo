@@ -61,7 +61,7 @@ class TestConvexMPC(unittest.TestCase):
             with self.subTest(legacy=legacy), patch("a1_repro.mpc.osqp.OSQP") as solver:
                 result = solver.return_value.solve.return_value
                 result.info.status_val = 1
-                result.x = np.zeros(60)
+                result.x = np.tile([0.,0.,27.],20)
                 ConvexMPC(legacy_terminal=legacy).solve(
                     rpy, omega, velocity, 0.225, FEET, contacts, 1.5)
                 args = solver.return_value.setup.call_args.kwargs
@@ -69,6 +69,18 @@ class TestConvexMPC(unittest.TestCase):
                                        1.5, legacy)
                 np.testing.assert_allclose(args["P"].toarray(), np.triu(p), atol=1e-12)
                 np.testing.assert_allclose(args["q"], q, atol=1e-12)
+
+    def test_inaccurate_solve_rebuilds_and_does_not_apply_bad_forces(self):
+        from types import SimpleNamespace
+        mpc = ConvexMPC()
+        with patch("a1_repro.mpc.osqp.OSQP") as ctor:
+            retry = SimpleNamespace(info=SimpleNamespace(status_val=2), x=np.full(120,np.nan))
+            solved = SimpleNamespace(info=SimpleNamespace(status_val=1), x=np.tile([0.,0.,27.],40))
+            ctor.return_value.solve.side_effect = [retry, solved]
+            result = mpc.solve(ZERO,ZERO,ZERO,.24,FEET,[True]*4,0)
+            np.testing.assert_array_equal(result[:,2],27.)
+            self.assertEqual(ctor.call_count,2)
+            self.assertEqual(mpc.retries,1)
 
     def test_standing_and_acceleration(self):
         mpc = ConvexMPC()

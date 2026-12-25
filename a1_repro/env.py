@@ -156,7 +156,7 @@ class A1Env(gym.Env):
     def _info(self, fell):
         return dict(vx=float(self.d.qvel[0]), height=float(self.d.qpos[2]),
                     fell=bool(fell), sim_time=self.count*DT,
-                    support=int(self.touching.sum()))
+                    support=int(self.touching.sum()), qp_retries=self.mpc.retries)
 
     def step(self, action):
         a = np.asarray(action,dtype=float)
