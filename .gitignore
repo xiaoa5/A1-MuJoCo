@@ -1,0 +1,16 @@
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+*.pyc
+runs/
+private/
+*.zip
+*.npz
+*.pt
+*.pkl
+*.pth
+*.mp4
+*.log
+*.tmp
+.env
+.venv/
